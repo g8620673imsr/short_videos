@@ -25,7 +25,7 @@ const PLATFORM_HOSTS = {
 const CORS_HEADERS = {
     "access-control-allow-origin": "*",
     "access-control-allow-methods": "GET,POST,OPTIONS",
-    "access-control-allow-headers": "Content-Type",
+    "access-control-allow-headers": "Content-Type, X-API-Key",
     "cache-control": "no-cache, no-store, must-revalidate",
     "content-type": "application/json; charset=utf-8",
 };
@@ -37,9 +37,14 @@ const VID_RESOLVE_CONCURRENCY = 8;
 const VID_RESOLVE_MAX_COUNT = 30;
 
 export default {
-    async fetch(request) {
+    async fetch(request, env) {
         if (request.method === "OPTIONS") {
             return new Response(null, {status: 204, headers: CORS_HEADERS});
+        }
+
+        const authError = checkApiToken(request, env);
+        if (authError) {
+            return authError;
         }
 
         try {
@@ -64,6 +69,40 @@ export default {
         }
     },
 };
+
+// 访问口令校验：口令只存在 Worker Secret API_TOKEN 里，代码中不写死。
+// 调用时二选一：请求头 X-API-Key，或查询参数 key。未设置口令时拒绝服务，避免裸奔公开。
+function checkApiToken(request, env) {
+    const expected = env && typeof env.API_TOKEN === "string" ? env.API_TOKEN : "";
+    if (!expected) {
+        return authResponse(503, "服务未设置访问口令，请先在 Cloudflare 控制台设置 API_TOKEN");
+    }
+    const url = new URL(request.url);
+    const provided = request.headers.get("x-api-key") || url.searchParams.get("key") || "";
+    if (!timingSafeEqual(provided, expected)) {
+        return authResponse(401, "访问口令不正确");
+    }
+    return null;
+}
+
+function authResponse(status, msg) {
+    return new Response(JSON.stringify({code: status, msg, data: []}), {
+        status,
+        headers: CORS_HEADERS,
+    });
+}
+
+function timingSafeEqual(a, b) {
+    const encoder = new TextEncoder();
+    const aBytes = encoder.encode(a);
+    const bBytes = encoder.encode(b);
+    let diff = aBytes.length ^ bBytes.length;
+    const len = Math.max(aBytes.length, bBytes.length);
+    for (let i = 0; i < len; i++) {
+        diff |= (aBytes[i] || 0) ^ (bBytes[i] || 0);
+    }
+    return diff === 0;
+}
 
 async function getInputUrl(request) {
     const url = new URL(request.url);

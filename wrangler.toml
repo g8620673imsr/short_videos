@@ -1,0 +1,13 @@
+# 抖音解析 Worker（short_videos 的 Cloudflare Workers 版，仅抖音）
+# 部署：npx wrangler deploy
+# 访问口令：部署后在 Cloudflare 控制台给 Worker dy 设置 Secret：API_TOKEN（自己定的口令，不要写进代码或仓库）
+name = "dy"
+main = "api/douyin-cloudflare workers/workers.js"
+compatibility_date = "2025-01-01"
+
+# 只用自定义域名，不开放 workers.dev 地址
+workers_dev = false
+
+[[routes]]
+pattern = "dy.siocig.kdns.fr"
+custom_domain = true
