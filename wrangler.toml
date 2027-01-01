@@ -4,6 +4,8 @@
 name = "dy"
 main = "api/douyin-cloudflare workers/workers.js"
 compatibility_date = "2025-01-01"
+# 保留控制台里设置的变量，避免每次部署把 API_TOKEN 冲掉（口令仍建议设为 Secret）
+keep_vars = true
 
 # 只用自定义域名，不开放 workers.dev 地址
 workers_dev = false
