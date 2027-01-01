@@ -47,6 +47,10 @@ export default {
             return authError;
         }
 
+        if (new URL(request.url).pathname === "/proxy") {
+            return handleProxy(request);
+        }
+
         try {
             const input = await getInputUrl(request);
             if (!input) {
@@ -102,6 +106,78 @@ function timingSafeEqual(a, b) {
         diff |= (aBytes[i] || 0) ^ (bBytes[i] || 0);
     }
     return diff === 0;
+}
+
+// 预览代理：抖音 CDN 按 Referer 防盗链，前端页面直接嵌直链会被拒（403）。
+// 前端把直链交给 /proxy?key=口令&url=直链，这里带抖音 Referer 转发，支持 Range 分段播放。
+// 已在口令校验之后调用；只允许抖音系 CDN 域名，避免变成公开代理。
+const PROXY_HOST_SUFFIXES = [
+    "douyinvod.com",
+    "zjcdn.com",
+    "douyinpic.com",
+    "amemv.com",
+    "snssdk.com",
+    "bytecdn.cn",
+    "ibytedtos.com",
+    "bytedance.com",
+];
+
+async function handleProxy(request) {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+        return authResponse(405, "预览代理只支持 GET");
+    }
+    const target = new URL(request.url).searchParams.get("url") || "";
+    let parsed;
+    try {
+        parsed = new URL(target);
+    } catch (e) {
+        return authResponse(400, "预览地址不正确");
+    }
+    const host = parsed.hostname.toLowerCase();
+    const allowed = PROXY_HOST_SUFFIXES.some(
+        (suffix) => host === suffix || host.endsWith("." + suffix)
+    );
+    if (parsed.protocol !== "https:" || !allowed) {
+        return authResponse(403, "这个地址不允许代理预览");
+    }
+
+    const headers = {
+        "user-agent": DEFAULT_UA,
+        "referer": "https://www.douyin.com/",
+        "accept": "*/*",
+    };
+    const range = request.headers.get("range");
+    if (range) {
+        headers["range"] = range;
+    }
+
+    let upstream;
+    try {
+        upstream = await fetch(parsed.toString(), {
+            method: request.method,
+            headers,
+            redirect: "follow",
+        });
+    } catch (e) {
+        return authResponse(502, "预览拉取失败，稍后再试或用下载原画");
+    }
+
+    const respHeaders = new Headers();
+    for (const name of ["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"]) {
+        const value = upstream.headers.get(name);
+        if (value) {
+            respHeaders.set(name, value);
+        }
+    }
+    respHeaders.set("access-control-allow-origin", "*");
+    respHeaders.set("cache-control", "private, max-age=3600");
+    if (!respHeaders.has("accept-ranges")) {
+        respHeaders.set("accept-ranges", "bytes");
+    }
+    return new Response(request.method === "HEAD" ? null : upstream.body, {
+        status: upstream.status,
+        headers: respHeaders,
+    });
 }
 
 async function getInputUrl(request) {
